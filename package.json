@@ -1,14 +1,17 @@
 {
   "name": "index-flow",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "2.2.2",
+  "description": "Smart renumbering for Markdown files and folders in Obsidian.",
+  "main": "main.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node esbuild.config.mjs"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin"
+  ],
+  "author": "Peak Nguyen",
+  "license": "MIT",
   "dependencies": {
     "obsidian": "^1.12.3"
   },

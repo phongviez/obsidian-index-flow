@@ -1,4 +1,13 @@
-import { App, Plugin, TFolder, TFile, Notice, Modal } from "obsidian";
+import {
+	App,
+	Plugin,
+	TAbstractFile,
+	TFolder,
+	TFile,
+	Notice,
+	Modal,
+	normalizePath
+} from "obsidian";
 
 /* =========================
    Utilities
@@ -8,14 +17,15 @@ function naturalSort(a: string, b: string): number {
 	return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
+const LEADING_INDEX_PATTERN = /^\s*\d+[A-Za-z]*\s*(?:[.\-:_\]]|\))\s*/;
+
 function stripLeadingIndex(name: string): string {
 	// Removes leading index like "01. ", "03a. ", "02 - ", etc.
-	const regex = /^\s*\d+[A-Za-z]*\s*(?:[.\-:_\]]\s*|\)\s*|\]\s*)/;
-	return name.replace(regex, "").trim();
+	return name.replace(LEADING_INDEX_PATTERN, "").trim();
 }
 
 function extractLeadingIndex(name: string): string {
-	const match = name.match(/^\s*\d+[A-Za-z]*\s*(?:[.\-:_\]]\s*|\)\s*|\]\s*)/);
+	const match = name.match(LEADING_INDEX_PATTERN);
 	return match ? match[0] : "";
 }
 
@@ -25,14 +35,8 @@ function splitExt(filename: string): { base: string; ext: string } {
 	return { base: filename.slice(0, i), ext: filename.slice(i) };
 }
 
-function basename(path: string): string {
-	return path.split("/").pop() ?? path;
-}
-
-function parentPath(path: string): string {
-	const parts = path.split("/");
-	parts.pop();
-	return parts.join("/");
+function joinPath(folderPath: string, filename: string): string {
+	return normalizePath(`${folderPath}/${filename}`);
 }
 
 function renumberPrefix(name: string): string {
@@ -47,13 +51,19 @@ function renumberPrefix(name: string): string {
  * - if exists: "Untitled 20 1.md", "Untitled 20 2.md", ...
  * Returns final filename (not full path).
  */
-function smartUniqueFilename(desiredFilename: string, existingFilenames: Set<string>): string {
-	if (!existingFilenames.has(desiredFilename)) return desiredFilename;
+function smartUniqueName(
+	desiredName: string,
+	existingNames: Set<string>,
+	preserveExtension: boolean
+): string {
+	if (!existingNames.has(desiredName)) return desiredName;
 
-	const { base, ext } = splitExt(desiredFilename);
+	const { base, ext } = preserveExtension
+		? splitExt(desiredName)
+		: { base: desiredName, ext: "" };
 
 	let n = 1;
-	while (existingFilenames.has(`${base} ${n}${ext}`)) n++;
+	while (existingNames.has(`${base} ${n}${ext}`)) n++;
 
 	return `${base} ${n}${ext}`;
 }
@@ -65,11 +75,19 @@ function smartUniqueFilename(desiredFilename: string, existingFilenames: Set<str
  * final   = "Untitled 20 1.md"
  * -> returns "1"
  */
-function getAddedSuffixNumber(desiredFilename: string, finalFilename: string): string {
-	if (desiredFilename === finalFilename) return "";
+function getAddedSuffixNumber(
+	desiredName: string,
+	finalName: string,
+	preserveExtension: boolean
+): string {
+	if (desiredName === finalName) return "";
 
-	const d = splitExt(desiredFilename);
-	const f = splitExt(finalFilename);
+	const d = preserveExtension
+		? splitExt(desiredName)
+		: { base: desiredName, ext: "" };
+	const f = preserveExtension
+		? splitExt(finalName)
+		: { base: finalName, ext: "" };
 
 	// We only consider suffix inserted into base, before extension.
 	// Pattern: "<desiredBase> <digits>"
@@ -82,14 +100,20 @@ function escapeRegExp(s: string): string {
 	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 /* =========================
    Plan Types
 ========================= */
 
 type Mode = "renumber" | "remove";
+type ItemKind = "file" | "folder";
 
 type PlanItem = {
 	mode: Mode;
+	kind: ItemKind;
 	oldPath: string;
 	newPath: string;
 
@@ -104,6 +128,16 @@ type PlanItem = {
 	// Remove: highlightPrefixOld is "01. " to show removal; highlightSuffixDigitsNew is "1" if added
 	highlightPrefixOld?: string;
 	highlightSuffixDigitsNew?: string;
+};
+
+type RenameOperation = {
+	oldPath: string;
+	newPath: string;
+};
+
+type TransactionItem = RenameOperation & {
+	file: TAbstractFile;
+	tempPath: string;
 };
 
 /* =========================
@@ -132,7 +166,7 @@ class RenameModal extends Modal {
 		title.addClass("indexflow-title");
 
 		contentEl.createEl("p", {
-			text: "Selected files will be renamed. Uncheck any file you wish to keep."
+			text: "Selected items will be renamed. Uncheck any item you wish to keep."
 		});
 
 		const list = contentEl.createDiv("indexflow-list");
@@ -169,12 +203,11 @@ class RenameModal extends Modal {
 				text.createSpan({ text: rest });
 
 			} else if (item.mode === "remove" && item.highlightSuffixDigitsNew) {
-				// Remove highlight: show newName, but highlight ONLY the digits (e.g. "1"), not ".md"
 				const digits = item.highlightSuffixDigitsNew;
-				const { base, ext } = splitExt(item.newName);
+				const { base, ext } = item.kind === "file"
+					? splitExt(item.newName)
+					: { base: item.newName, ext: "" };
 
-				// base is like "Untitled 20 1"
-				// highlight only the final digits at the end
 				const re = new RegExp(`^(.*\\s)(${escapeRegExp(digits)})$`);
 				const m = base.match(re);
 
@@ -205,20 +238,30 @@ class RenameModal extends Modal {
 		const confirm = right.createEl("button", { text: "Confirm" });
 		confirm.addClass("mod-warning");
 
-		confirm.onclick = async () => {
+		const submit = async () => {
+			if (confirm.disabled) return;
+
 			confirm.disabled = true;
 			confirm.textContent = "Renaming...";
 
 			try {
 				const selected = this.plan.filter((_, i) => this.checkboxes[i].checked);
-				await this.plugin.applyRename(selected);
-				this.close();
-			} catch (err: any) {
-				new Notice(`Rename failed: ${err?.message ?? String(err)}`);
+				const applied = await this.plugin.applyRename(selected);
+				if (applied) this.close();
+			} catch (error) {
+				new Notice(`Rename failed: ${errorMessage(error)}`);
+			} finally {
 				confirm.disabled = false;
 				confirm.textContent = "Confirm";
 			}
 		};
+
+		confirm.onclick = () => void submit();
+
+		this.scope.register([], "Enter", () => {
+			confirm.click();
+			return false;
+		});
 
 		right.createEl("button", { text: "Cancel" }).onclick = () => this.close();
 	}
@@ -235,9 +278,7 @@ class RenameModal extends Modal {
 export default class IndexFlow extends Plugin {
 	private lastHistory: { oldPath: string; newPath: string }[] = [];
 
-	async onload() {
-		this.injectStyles();
-
+	onload() {
 		this.registerEvent(
 			this.app.workspace.on("file-menu", (menu, file) => {
 				if (!(file instanceof TFolder)) return;
@@ -249,24 +290,44 @@ export default class IndexFlow extends Plugin {
 					item
 						.setTitle("Renumber Markdown Files")
 						.setIcon("list-ordered")
-						.onClick(() => this.renumber(file))
+						.onClick(() => this.renumberFiles(file))
+				);
+
+				menu.addItem(item =>
+					item
+						.setTitle("Remove File Numbering")
+						.setIcon("list-x")
+						.onClick(() => this.removeFileNumbering(file))
+				);
+
+				menu.addItem(item =>
+					item
+						.setTitle("Renumber Subfolders")
+						.setIcon("folder-tree")
+						.onClick(() => this.renumberFolders(file))
+				);
+
+				menu.addItem(item =>
+					item
+						.setTitle("Remove Folder Numbering")
+						.setIcon("folder-x")
+						.onClick(() => this.removeFolderNumbering(file))
 				);
 
 				if (this.lastHistory.length > 0) {
 					menu.addItem(item =>
 						item
-							.setTitle("Undo Last Rename/Remove")
+							.setTitle("Undo Last Operation")
 							.setIcon("undo-2")
-							.onClick(() => this.undoRename())
+							.onClick(async () => {
+								try {
+									await this.undoRename();
+								} catch (error) {
+									new Notice(`Undo failed: ${errorMessage(error)}`);
+								}
+							})
 					);
 				}
-
-				menu.addItem(item =>
-					item
-						.setTitle("Remove Numbering")
-						.setIcon("list-x")
-						.onClick(() => this.removeNumbering(file))
-				);
 
 				// Separator AFTER our plugin section
 				menu.addSeparator();
@@ -281,84 +342,69 @@ export default class IndexFlow extends Plugin {
 				if (!folder) return;
 
 				try {
-					await this.renumber(folder);
-				} catch (err: any) {
-					new Notice(`Renumber failed: ${err?.message ?? String(err)}`);
+					await this.renumberFiles(folder);
+				} catch (error) {
+					new Notice(`Renumber failed: ${errorMessage(error)}`);
 				}
 			}
 		});
 
 		this.addCommand({
 			id: "indexflow-remove-numbering-folder-of-active-file",
-			name: "Remove Numbering",
+			name: "Remove File Numbering",
 			callback: async () => {
 				const folder = this.getActiveFileFolderOrNotice();
 				if (!folder) return;
 
 				try {
-					await this.removeNumbering(folder);
-				} catch (err: any) {
-					new Notice(`Remove failed: ${err?.message ?? String(err)}`);
+					await this.removeFileNumbering(folder);
+				} catch (error) {
+					new Notice(`Remove failed: ${errorMessage(error)}`);
+				}
+			}
+		});
+
+		this.addCommand({
+			id: "indexflow-renumber-subfolders-of-active-file",
+			name: "Renumber Subfolders",
+			callback: async () => {
+				const folder = this.getActiveFileFolderOrNotice();
+				if (!folder) return;
+
+				try {
+					await this.renumberFolders(folder);
+				} catch (error) {
+					new Notice(`Renumber folders failed: ${errorMessage(error)}`);
+				}
+			}
+		});
+
+		this.addCommand({
+			id: "indexflow-remove-numbering-subfolders-of-active-file",
+			name: "Remove Folder Numbering",
+			callback: async () => {
+				const folder = this.getActiveFileFolderOrNotice();
+				if (!folder) return;
+
+				try {
+					await this.removeFolderNumbering(folder);
+				} catch (error) {
+					new Notice(`Remove folder numbering failed: ${errorMessage(error)}`);
 				}
 			}
 		});
 
 		this.addCommand({
 			id: "indexflow-undo-last-rename-remove",
-			name: "Undo Last Rename/Remove",
+			name: "Undo Last Operation",
 			callback: async () => {
 				try {
 					await this.undoRename();
-				} catch (err: any) {
-					new Notice(`Undo failed: ${err?.message ?? String(err)}`);
+				} catch (error) {
+					new Notice(`Undo failed: ${errorMessage(error)}`);
 				}
 			}
 		});
-	}
-
-	private async handleRenumberHotkey() {
-		const file = this.app.workspace.getActiveFile();
-
-		if (!file) {
-			new Notice("No active file.");
-			return;
-		}
-
-		const folder = file.parent;
-
-		if (!folder) {
-			new Notice("File must be inside a folder.");
-			return;
-		}
-
-		await this.processRenumber(folder.path);
-	}
-
-	private async handleRemoveHotkey() {
-		const file = this.app.workspace.getActiveFile();
-
-		if (!file) {
-			new Notice("No active file.");
-			return;
-		}
-
-		const folder = file.parent;
-
-		if (!folder) {
-			new Notice("File must be inside a folder.");
-			return;
-		}
-
-		await this.processRemove(folder.path);
-	}
-
-	private async handleUndoHotkey() {
-		if (!this.lastRenameMap || this.lastRenameMap.size === 0) {
-			new Notice("Nothing to undo.");
-			return;
-		}
-
-		await this.processUndo();
 	}
 
 	private getActiveFileFolderOrNotice(): TFolder | null {
@@ -380,229 +426,324 @@ export default class IndexFlow extends Plugin {
 		return folder;
 	}
 
-	/* =========================
-	   Renumber (STRICT, no smart mode)
-	========================= */
-
-	async renumber(folder: TFolder) {
+	renumberFiles(folder: TFolder) {
 		const files = folder.children
 			.filter(f => f instanceof TFile && f.extension === "md") as TFile[];
 
-		files.sort((a, b) => naturalSort(a.name, b.name));
+		if (files.length === 0) {
+			new Notice("No Markdown files found.");
+			return;
+		}
 
-		const width = Math.max(2, String(files.length).length);
+		this.openRenumberPlan(
+			files,
+			folder,
+			"file",
+			"files",
+			"Renumber Files Confirmation"
+		);
+	}
 
-		// We check collisions strictly by planned new paths.
+	removeFileNumbering(folder: TFolder) {
+		const files = folder.children
+			.filter(f => f instanceof TFile && f.extension === "md") as TFile[];
+
+		if (files.length === 0) {
+			new Notice("No Markdown files found.");
+			return;
+		}
+
+		this.openRemovePlan(
+			files,
+			folder,
+			"file",
+			"file",
+			"Remove File Numbering Confirmation"
+		);
+	}
+
+	renumberFolders(folder: TFolder) {
+		const folders = folder.children
+			.filter(child => child instanceof TFolder) as TFolder[];
+
+		if (folders.length === 0) {
+			new Notice("No subfolders found.");
+			return;
+		}
+
+		this.openRenumberPlan(
+			folders,
+			folder,
+			"folder",
+			"folders",
+			"Renumber Folders Confirmation"
+		);
+	}
+
+	removeFolderNumbering(folder: TFolder) {
+		const folders = folder.children
+			.filter(child => child instanceof TFolder) as TFolder[];
+
+		if (folders.length === 0) {
+			new Notice("No subfolders found.");
+			return;
+		}
+
+		this.openRemovePlan(
+			folders,
+			folder,
+			"folder",
+			"folder",
+			"Remove Folder Numbering Confirmation"
+		);
+	}
+
+	private openRenumberPlan(
+		items: TAbstractFile[],
+		parentFolder: TFolder,
+		kind: ItemKind,
+		itemLabel: string,
+		title: string
+	) {
+		items.sort((a, b) => naturalSort(a.name, b.name));
+
+		const width = Math.max(2, String(items.length).length);
 		const planned = new Set<string>();
-		const existing = new Set(files.map(f => f.path));
-
+		const existing = new Set(parentFolder.children.map(child => child.path));
 		const plan: PlanItem[] = [];
 
-		for (let i = 0; i < files.length; i++) {
-			const file = files[i];
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i];
+			const base = stripLeadingIndex(
+				kind === "file" ? (item as TFile).basename : item.name
+			);
+			const extension = kind === "file" ? ".md" : "";
+			const newName = `${String(i + 1).padStart(width, "0")}. ${base}${extension}`;
+			const newPath = joinPath(parentFolder.path, newName);
 
-			const base = stripLeadingIndex(file.basename);
-			const newName = `${String(i + 1).padStart(width, "0")}. ${base}.md`;
-			const newPath = `${file.parent.path}/${newName}`;
-
-			// Collision if newPath exists for a different file OR two items plan same newPath
-			if ((existing.has(newPath) && newPath !== file.path) || planned.has(newPath)) {
-				new Notice(`Collision detected (Renumber): ${newName}`);
+			if ((existing.has(newPath) && newPath !== item.path) || planned.has(newPath)) {
+				new Notice(`Collision detected while renumbering ${itemLabel}: ${newName}`);
 				return;
 			}
 			planned.add(newPath);
 
-			if (file.path !== newPath) {
-				const nn = basename(newPath);
+			if (item.path !== newPath) {
 				plan.push({
 					mode: "renumber",
-					oldPath: file.path,
+					kind,
+					oldPath: item.path,
 					newPath,
-					oldName: file.name,
-					newName: nn,
-					highlightPrefixNew: renumberPrefix(nn) || undefined
+					oldName: item.name,
+					newName,
+					highlightPrefixNew: renumberPrefix(newName) || undefined
 				});
 			}
 		}
 
 		if (plan.length === 0) {
-			new Notice("All files are already correctly numbered.");
+			new Notice(`All ${itemLabel} are already correctly numbered.`);
 			return;
 		}
 
-		new RenameModal(this.app, this, plan, "Renumber Confirmation").open();
+		new RenameModal(this.app, this, plan, title).open();
 	}
 
-	/* =========================
-	   Remove Numbering (SMART)
-	   - Removes leading index
-	   - If collision, adds " 1", " 2", ...
-========================= */
-
-	async removeNumbering(folder: TFolder) {
-		const files = folder.children
-			.filter(f => f instanceof TFile && f.extension === "md") as TFile[];
-
-		// Track existing filenames in this folder (filenames only for collisions).
-		// Using filenames (not full paths) is correct because all are in the same folder level for this command.
-		const existingNames = new Set<string>(files.map(f => f.name));
-
+	private openRemovePlan(
+		items: TAbstractFile[],
+		parentFolder: TFolder,
+		kind: ItemKind,
+		itemLabel: string,
+		title: string
+	) {
+		const existingNames = new Set(parentFolder.children.map(child => child.name));
+		const preserveExtension = kind === "file";
 		const plan: PlanItem[] = [];
 
-		for (const file of files) {
-			// Temporarily free itself to avoid self-collision
-			existingNames.delete(file.name);
+		for (const item of items) {
+			existingNames.delete(item.name);
 
-			const oldName = file.name;
+			const oldName = item.name;
 			const prefixOld = extractLeadingIndex(oldName);
+			const sourceBase = kind === "file" ? (item as TFile).basename : item.name;
+			const strippedBase = stripLeadingIndex(sourceBase);
+			const desiredName = kind === "file" ? `${strippedBase}.md` : strippedBase;
+			const finalName = smartUniqueName(
+				desiredName,
+				existingNames,
+				preserveExtension
+			);
 
-			const strippedBase = stripLeadingIndex(file.basename); // no ext
-			const desiredFilename = `${strippedBase}.md`;
+			existingNames.add(finalName);
 
-			const finalFilename = smartUniqueFilename(desiredFilename, existingNames);
+			const newPath = joinPath(parentFolder.path, finalName);
 
-			// Reserve final
-			existingNames.add(finalFilename);
-
-			const desiredPath = `${file.parent.path}/${desiredFilename}`;
-			const newPath = `${file.parent.path}/${finalFilename}`;
-
-			if (file.path !== newPath) {
+			if (item.path !== newPath) {
 				plan.push({
 					mode: "remove",
-					oldPath: file.path,
+					kind,
+					oldPath: item.path,
 					newPath,
 					oldName,
-					newName: finalFilename,
+					newName: finalName,
 					highlightPrefixOld: prefixOld || undefined,
-					highlightSuffixDigitsNew: getAddedSuffixNumber(desiredFilename, finalFilename) || undefined
+					highlightSuffixDigitsNew:
+						getAddedSuffixNumber(desiredName, finalName, preserveExtension) || undefined
 				});
 			}
 		}
 
 		if (plan.length === 0) {
-			new Notice("No numbering found to remove.");
+			new Notice(`No ${itemLabel} numbering found to remove.`);
 			return;
 		}
 
-		new RenameModal(this.app, this, plan, "Remove Numbering Confirmation").open();
+		new RenameModal(this.app, this, plan, title).open();
 	}
 
 	/* =========================
 	   Apply Rename (Two-phase for safety)
 ========================= */
 
-	async applyRename(plan: PlanItem[]) {
+	async applyRename(plan: PlanItem[]): Promise<boolean> {
+		if (plan.length === 0) {
+			new Notice("No items selected.");
+			return false;
+		}
+
+		const history = plan.map(({ oldPath, newPath }) => ({ oldPath, newPath }));
+
+		await this.executeRenameTransaction(history);
+
+		this.lastHistory = history;
+		new Notice(`Renamed ${history.length} item(s).`);
+		return true;
+	}
+
+	async undoRename(): Promise<boolean> {
+		if (this.lastHistory.length === 0) {
+			new Notice("Nothing to undo.");
+			return false;
+		}
+
+		const history = [...this.lastHistory];
+		const undoOperations = [...history]
+			.reverse()
+			.map(({ oldPath, newPath }) => ({ oldPath: newPath, newPath: oldPath }));
+
+		await this.executeRenameTransaction(undoOperations);
+
 		this.lastHistory = [];
+		new Notice(`Undo completed for ${history.length} file(s).`);
+		return true;
+	}
+
+	private async executeRenameTransaction(operations: RenameOperation[]): Promise<void> {
+		const normalizedOperations = operations.map(({ oldPath, newPath }) => ({
+			oldPath: normalizePath(oldPath),
+			newPath: normalizePath(newPath)
+		}));
+		const sourcePaths = new Set<string>();
+		const targetPaths = new Set<string>();
+
+		for (const operation of normalizedOperations) {
+			if (sourcePaths.has(operation.oldPath)) {
+				throw new Error(`Duplicate source path: ${operation.oldPath}`);
+			}
+			if (targetPaths.has(operation.newPath)) {
+				throw new Error(`Duplicate target path: ${operation.newPath}`);
+			}
+
+			sourcePaths.add(operation.oldPath);
+			targetPaths.add(operation.newPath);
+		}
 
 		const stamp = Date.now();
-		const tempMap: { tempPath: string; finalPath: string; originalPath: string }[] = [];
+		const reservedPaths = new Set([...sourcePaths, ...targetPaths]);
+		const transaction: TransactionItem[] = [];
 
-		// Phase A: old -> temp
-		for (let i = 0; i < plan.length; i++) {
-			const entry = plan[i];
-			const file = this.app.vault.getAbstractFileByPath(entry.oldPath);
+		for (let i = 0; i < normalizedOperations.length; i++) {
+			const operation = normalizedOperations[i];
+			const file = this.app.vault.getAbstractFileByPath(operation.oldPath);
 
-			if (!(file instanceof TFile)) continue;
+			if (!(file instanceof TFile) && !(file instanceof TFolder)) {
+				throw new Error(`Source item no longer exists: ${operation.oldPath}`);
+			}
+			if (!file.parent) {
+				throw new Error(`The vault root cannot be renamed: ${operation.oldPath}`);
+			}
 
-			const tmpName = `__tmp_indexflow_${stamp}_${i}__${file.name}`;
-			const tmpPath = `${file.parent.path}/${tmpName}`;
+			const target = this.app.vault.getAbstractFileByPath(operation.newPath);
+			if (target && !sourcePaths.has(operation.newPath)) {
+				throw new Error(`Target is already occupied: ${operation.newPath}`);
+			}
 
-			await this.app.fileManager.renameFile(file, tmpPath);
+			let attempt = 0;
+			let tempPath = "";
 
-			tempMap.push({
-				tempPath: tmpPath,
-				finalPath: entry.newPath,
-				originalPath: entry.oldPath
-			});
+			do {
+				const suffix = attempt === 0 ? "" : `_${attempt}`;
+				const tempName = `__tmp_indexflow_${stamp}_${i}${suffix}__${file.name}`;
+				tempPath = joinPath(file.parent.path, tempName);
+				attempt++;
+			} while (
+				reservedPaths.has(tempPath) ||
+				this.app.vault.getAbstractFileByPath(tempPath)
+			);
+
+			reservedPaths.add(tempPath);
+			transaction.push({ ...operation, file, tempPath });
 		}
 
-		// Phase B: temp -> final
-		for (const item of tempMap) {
-			const tempFile = this.app.vault.getAbstractFileByPath(item.tempPath);
+		try {
+			// Phase A: free every selected source path.
+			for (const item of transaction) {
+				await this.app.fileManager.renameFile(item.file, item.tempPath);
+			}
 
-			if (tempFile instanceof TFile) {
-				await this.app.fileManager.renameFile(tempFile, item.finalPath);
+			// Phase B: move every temporary file to its final path.
+			for (const item of transaction) {
+				await this.app.fileManager.renameFile(item.file, item.newPath);
+			}
+		} catch (error) {
+			const rollbackErrors = await this.rollbackTransaction(transaction);
+			const rollbackStatus = rollbackErrors.length === 0
+				? "All changes were rolled back."
+				: `Rollback incomplete: ${rollbackErrors.join("; ")}`;
 
-				this.lastHistory.push({
-					oldPath: item.originalPath,
-					newPath: item.finalPath
-				});
+			throw new Error(`${errorMessage(error)} ${rollbackStatus}`);
+		}
+	}
+
+	private async rollbackTransaction(transaction: TransactionItem[]): Promise<string[]> {
+		const errors: string[] = [];
+
+		// Return completed final renames to their reserved temporary paths first.
+		for (const item of transaction) {
+			if (item.file.path !== item.newPath) continue;
+
+			try {
+				await this.app.fileManager.renameFile(item.file, item.tempPath);
+			} catch (error) {
+				errors.push(`${item.file.path}: ${errorMessage(error)}`);
 			}
 		}
 
-		new Notice(`Renamed ${this.lastHistory.length} file(s).`);
-	}
+		// Once all final paths are free, restore every source path.
+		for (const item of [...transaction].reverse()) {
+			if (item.file.path === item.oldPath) continue;
 
-	async undoRename() {
-		for (const entry of [...this.lastHistory].reverse()) {
-			const file = this.app.vault.getAbstractFileByPath(entry.newPath);
-			if (file instanceof TFile) {
-				await this.app.fileManager.renameFile(file, entry.oldPath);
+			if (item.file.path !== item.tempPath) {
+				errors.push(`${item.oldPath}: file is at unexpected path ${item.file.path}`);
+				continue;
+			}
+
+			try {
+				await this.app.fileManager.renameFile(item.file, item.oldPath);
+			} catch (error) {
+				errors.push(`${item.oldPath}: ${errorMessage(error)}`);
 			}
 		}
-		this.lastHistory = [];
-		new Notice("Undo completed.");
-	}
 
-	/* =========================
-	   Styling (center checkbox + fix mark height)
-========================= */
-
-	injectStyles() {
-		if (document.getElementById("indexflow-style")) return;
-
-		const style = document.createElement("style");
-		style.id = "indexflow-style";
-
-		style.textContent = `
-		.indexflow-modal { padding: 0; }
-		.indexflow-title { margin-top: 0; margin-bottom: 12px; }
-
-		.indexflow-list {
-			max-height: 320px;
-			overflow-y: auto;
-			margin: 16px 0;
-			padding-left: 6px;
-		}
-
-		/* Center checkbox with text */
-		.indexflow-row {
-			display: flex;
-			align-items: center;
-			gap: 10px;
-			padding: 4px 0;
-		}
-
-		/* Keep row text aligned nicely even with marks */
-		.indexflow-row-text {
-			display: inline-flex;
-			align-items: center;
-			flex-wrap: wrap;
-			line-height: 1.7;
-		}
-
-		.indexflow-footer {
-			display: flex;
-			justify-content: space-between;
-			margin-top: 18px;
-		}
-
-		.indexflow-left button + button,
-		.indexflow-right button + button {
-			margin-left: 8px;
-		}
-
-		/* Fix mark height so it doesn't push checkbox/text out of alignment */
-		.indexflow-mark {
-			background-color: var(--interactive-accent);
-			color: white;
-			padding: 0 4px;      /* no vertical padding */
-			border-radius: 4px;
-			line-height: 1.4;
-		}
-		`;
-
-		document.head.appendChild(style);
+		return errors;
 	}
 }
