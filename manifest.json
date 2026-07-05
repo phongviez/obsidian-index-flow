@@ -1,9 +1,9 @@
 {
   "id": "index-flow",
   "name": "Index Flow",
-  "version": "1.0.0",
+  "version": "2.2.2",
   "minAppVersion": "1.0.0",
-  "description": "Smart renumber and remove numbering for markdown files.",
+  "description": "Smart renumber and remove numbering for Markdown files and folders.",
   "author": "Peak Nguyen",
   "authorUrl": "https://github.com/phongviez",
   "isDesktopOnly": false

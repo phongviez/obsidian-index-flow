@@ -1,0 +1,48 @@
+.indexflow-modal {
+	padding: 0;
+}
+
+.indexflow-title {
+	margin-top: 0;
+	margin-bottom: 12px;
+}
+
+.indexflow-list {
+	max-height: 320px;
+	overflow-y: auto;
+	margin: 16px 0;
+	padding-left: 6px;
+}
+
+.indexflow-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 4px 0;
+}
+
+.indexflow-row-text {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	line-height: 1.7;
+}
+
+.indexflow-footer {
+	display: flex;
+	justify-content: space-between;
+	margin-top: 18px;
+}
+
+.indexflow-left button + button,
+.indexflow-right button + button {
+	margin-left: 8px;
+}
+
+.indexflow-mark {
+	background-color: var(--interactive-accent);
+	color: white;
+	padding: 0 4px;
+	border-radius: 4px;
+	line-height: 1.4;
+}

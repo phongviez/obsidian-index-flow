@@ -1,17 +1,18 @@
 # Index Flow
 
-Smart renumber and remove numbering for Markdown files in Obsidian.
+Smart renumber and remove numbering for Markdown files and folders in Obsidian.
 
 ---
 
 ## ✨ Why Index Flow?
 
-Managing structured notes with numeric prefixes (e.g. `01.`, `02.`, `03.`) can quickly become messy when inserting, reordering, or cleaning files.
+Managing files and folders with numeric prefixes (e.g. `01.`, `02.`, `03.`) can quickly become messy when inserting, reordering, or cleaning items.
 
 Index Flow provides:
 
 - Clean renumbering
 - Safe numbering removal
+- Independent numbering for files and folders
 - Collision protection
 - Undo support
 - Visual preview before applying changes
@@ -34,7 +35,7 @@ Untitled 1.md → 01. Untitled 1.md
 
 ---
 
-### ❌ Remove Numbering
+### ❌ Remove File or Folder Numbering
 
 - Removes leading numeric prefixes (e.g. `01. `)
 - Smart collision handling  
@@ -47,7 +48,16 @@ Example:
 
 ---
 
-### ↩ Undo Last Rename/Remove
+### 📁 Renumber Folders
+
+- Renumbers immediate subfolders without touching nested levels
+- Keeps folder numbering independent from file numbering
+- Supports safe numbering removal and collision handling
+- Uses the same preview, selection, rollback, and undo workflow
+
+---
+
+### ↩ Undo Last Operation
 
 - Fully revert the last batch operation
 - Safe and predictable
@@ -79,8 +89,10 @@ Example:
 Right-click a folder and choose:
 
 - Renumber Markdown Files
-- Remove Numbering
-- Undo Last Rename/Remove
+- Remove File Numbering
+- Renumber Subfolders
+- Remove Folder Numbering
+- Undo Last Operation
 
 ---
 
@@ -100,7 +112,7 @@ You always see what will happen before it happens.
 
 ## 📌 Version
 
-Current version: 1.0.0
+Current version: 2.2.2
 
 ---
 
