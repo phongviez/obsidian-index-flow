@@ -1,48 +1,73 @@
-.indexflow-modal {
-	padding: 0;
-}
+/* Index Flow — rename preview */
 
-.indexflow-title {
+.indexflow-description {
 	margin-top: 0;
-	margin-bottom: 12px;
+	color: var(--text-muted);
 }
 
 .indexflow-list {
-	max-height: 320px;
+	max-height: min(360px, 50vh);
 	overflow-y: auto;
-	margin: 16px 0;
-	padding-left: 6px;
+	margin: var(--size-4-3, 12px) 0;
+	padding: var(--size-4-1, 4px) var(--size-4-2, 8px);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m, 8px);
 }
 
 .indexflow-row {
 	display: flex;
-	align-items: center;
-	gap: 10px;
-	padding: 4px 0;
+	align-items: flex-start;
+	gap: var(--size-4-2, 8px);
+	padding: var(--size-4-1, 4px) 0;
+	cursor: pointer;
+}
+
+.indexflow-row input[type="checkbox"] {
+	flex-shrink: 0;
+	margin-top: 0.35em;
 }
 
 .indexflow-row-text {
-	display: inline-flex;
-	align-items: center;
+	display: flex;
 	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: var(--size-4-2, 8px);
+	min-width: 0;
 	line-height: 1.7;
+	overflow-wrap: anywhere;
+}
+
+.indexflow-name {
+	white-space: pre-wrap;
+}
+
+.indexflow-arrow {
+	color: var(--text-faint);
+}
+
+.indexflow-mark {
+	padding: 0 2px;
+	border-radius: var(--radius-s, 4px);
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+	white-space: pre;
+}
+
+.indexflow-mark-removed {
+	background-color: var(--background-modifier-error);
+	color: var(--text-on-accent);
+	text-decoration: line-through;
 }
 
 .indexflow-footer {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: space-between;
-	margin-top: 18px;
+	gap: var(--size-4-2, 8px);
+	margin-top: var(--size-4-4, 16px);
 }
 
-.indexflow-left button + button,
-.indexflow-right button + button {
-	margin-left: 8px;
-}
-
-.indexflow-mark {
-	background-color: var(--interactive-accent);
-	color: white;
-	padding: 0 4px;
-	border-radius: 4px;
-	line-height: 1.4;
+.indexflow-footer-group {
+	display: flex;
+	gap: var(--size-4-2, 8px);
 }

@@ -1,4 +1,20 @@
-node_modules
-dist
+# Dependencies
+node_modules/
+
+# Build output (attached to GitHub releases, not committed)
+main.js
+main.js.map
+dist/
+
+# Obsidian plugin data when the repo is linked into a test vault
+data.json
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local agent folders
 /.agents/
 /.codex/

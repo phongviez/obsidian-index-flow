@@ -1,21 +1,30 @@
 {
-  "name": "index-flow",
-  "version": "2.2.2",
-  "description": "Smart renumbering for Markdown files and folders in Obsidian.",
-  "main": "main.js",
-  "scripts": {
-    "build": "node esbuild.config.mjs"
-  },
-  "keywords": [
-    "obsidian",
-    "obsidian-plugin"
-  ],
-  "author": "Peak Nguyen",
-  "license": "MIT",
-  "dependencies": {
-    "obsidian": "^1.12.3"
-  },
-  "devDependencies": {
-    "esbuild": "^0.27.3"
-  }
+	"name": "index-flow",
+	"version": "3.0.0",
+	"private": true,
+	"description": "Renumber and remove numbering for Markdown files and folders in Obsidian.",
+	"main": "main.js",
+	"scripts": {
+		"dev": "node esbuild.config.mjs",
+		"build": "npm run typecheck && node esbuild.config.mjs production",
+		"typecheck": "tsc -p tsconfig.json && tsc -p tests/tsconfig.json",
+		"test": "node --test tests/",
+		"check": "npm run typecheck && npm test",
+		"version": "node version-bump.mjs && git add manifest.json versions.json"
+	},
+	"keywords": [
+		"obsidian",
+		"obsidian-plugin"
+	],
+	"author": "Peak Nguyen",
+	"license": "MIT",
+	"engines": {
+		"node": ">=22.18.0"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.12",
+		"esbuild": "^0.28.2",
+		"obsidian": "^1.16.0",
+		"typescript": "^7.0.2"
+	}
 }
