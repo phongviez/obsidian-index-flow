@@ -1,6 +1,6 @@
 {
 	"name": "index-flow",
-	"version": "3.0.0",
+	"version": "3.1.0",
 	"private": true,
 	"description": "Renumber and remove numbering for Markdown files and folders in Obsidian.",
 	"main": "main.js",

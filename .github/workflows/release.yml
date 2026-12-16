@@ -39,8 +39,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Versions are shown without a trailing ".0": 3.1.0 -> "Index Flow 3.1".
+          title="Index Flow ${GITHUB_REF_NAME%.0}"
           gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
+            --title "$title" \
             --draft \
             --generate-notes \
             main.js manifest.json styles.css

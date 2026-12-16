@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
 	MAX_INDEX,
+	changedEntries,
 	compareForRenumber,
 	extractIndexPrefix,
 	formatIndex,
@@ -9,17 +10,20 @@ import {
 	planRemove,
 	planRenumber,
 	splitName,
-	stripIndexPrefix
+	stripIndexPrefix,
+	suggestOrder
 } from "../src/naming.ts";
-import type { NameChange, RenumberResult } from "../src/naming.ts";
+import type { NameChange } from "../src/naming.ts";
 
 function renames(changes: NameChange[]): string[] {
 	return changes.map(change => `${change.oldName} -> ${change.newName}`);
 }
 
-function okChanges(result: RenumberResult): NameChange[] {
-	assert.equal(result.status, "ok", JSON.stringify(result));
-	return result.status === "ok" ? result.changes : [];
+/** Renumbers in the suggested order and returns only the items that change. */
+function renumberChanges(names: string[], siblings: string[] = names, kind: "file" | "folder" = "file"): NameChange[] {
+	const plan = planRenumber(suggestOrder(names, kind), siblings, kind);
+	assert.equal(plan.collision, undefined, `unexpected collision: ${plan.collision}`);
+	return changedEntries(plan.entries);
 }
 
 describe("index prefix detection", () => {
@@ -104,18 +108,25 @@ describe("compareForRenumber", () => {
 	});
 });
 
+describe("suggestOrder", () => {
+	test("keeps numbered items first and appends new ones", () => {
+		assert.deepEqual(
+			suggestOrder(["New.md", "03 C.md", "01 A.md"], "file"),
+			["01 A.md", "03 C.md", "New.md"]
+		);
+	});
+});
+
 describe("planRenumber", () => {
 	test("numbers unnumbered files with the new format", () => {
-		const names = ["Intro.md", "Setup.md"];
-		const changes = okChanges(planRenumber(names, names, "file"));
+		const changes = renumberChanges(["Intro.md", "Setup.md"]);
 
 		assert.deepEqual(renames(changes), ["Intro.md -> 01 Intro.md", "Setup.md -> 02 Setup.md"]);
 		assert.equal(changes[0].addedPrefix, "01 ");
 	});
 
 	test("converts the legacy dotted format", () => {
-		const names = ["01. Intro.md", "02. Setup.md", "100. Late.md"];
-		const changes = okChanges(planRenumber(names, names, "file"));
+		const changes = renumberChanges(["01. Intro.md", "02. Setup.md", "100. Late.md"]);
 
 		assert.deepEqual(renames(changes), [
 			"01. Intro.md -> 01 Intro.md",
@@ -126,8 +137,7 @@ describe("planRenumber", () => {
 	});
 
 	test("closes gaps and appends new items at the end", () => {
-		const names = ["01 A.md", "03 C.md", "07 D.md", "New note.md"];
-		const changes = okChanges(planRenumber(names, names, "file"));
+		const changes = renumberChanges(["01 A.md", "03 C.md", "07 D.md", "New note.md"]);
 
 		assert.deepEqual(renames(changes), [
 			"03 C.md -> 02 C.md",
@@ -136,33 +146,58 @@ describe("planRenumber", () => {
 		]);
 	});
 
-	test("returns no changes when everything is already numbered", () => {
+	test("returns one entry per item, unchanged ones included", () => {
 		const names = ["01 A.md", "02 B.md"];
-		assert.deepEqual(okChanges(planRenumber(names, names, "file")), []);
+		const plan = planRenumber(names, names, "file");
+
+		assert.deepEqual(renames(plan.entries), ["01 A.md -> 01 A.md", "02 B.md -> 02 B.md"]);
+		assert.deepEqual(changedEntries(plan.entries), []);
+	});
+
+	test("follows the given order exactly (drag and drop)", () => {
+		const names = ["01 Intro.md", "02 Setup.md", "03 Troubleshoot.md"];
+		const plan = planRenumber(["01 Intro.md", "03 Troubleshoot.md", "02 Setup.md"], names, "file");
+
+		assert.deepEqual(renames(changedEntries(plan.entries)), [
+			"03 Troubleshoot.md -> 02 Troubleshoot.md",
+			"02 Setup.md -> 03 Setup.md"
+		]);
+	});
+
+	test("handles a full reversal", () => {
+		const names = ["01 A.md", "02 B.md", "03 C.md"];
+		const plan = planRenumber([...names].reverse(), names, "file");
+
+		assert.deepEqual(renames(plan.entries), ["03 C.md -> 01 C.md", "02 B.md -> 02 B.md", "01 A.md -> 03 A.md"]);
+		assert.equal(plan.collision, undefined);
 	});
 
 	test("does not report a collision with a name freed by the same batch", () => {
 		// "X.md" becomes "02 X.md", which "02 X.md" frees by becoming "01 X.md".
-		const names = ["02 X.md", "X.md"];
-		const changes = okChanges(planRenumber(names, names, "file"));
+		const changes = renumberChanges(["02 X.md", "X.md"]);
 
 		assert.deepEqual(renames(changes), ["02 X.md -> 01 X.md", "X.md -> 02 X.md"]);
 	});
 
 	test("reports a collision with an item outside the batch", () => {
-		// A folder named like the target file blocks the rename.
-		const result = planRenumber(["Intro.md"], ["Intro.md", "01 Intro.md"], "file");
-		assert.deepEqual(result, { status: "collision", name: "01 Intro.md" });
+		const plan = planRenumber(["Intro.md"], ["Intro.md", "01 Intro.md"], "file");
+		assert.equal(plan.collision, "01 Intro.md");
+	});
+
+	test("a different order can resolve a collision", () => {
+		const siblings = ["A.md", "B.md", "01 A.md"];
+		assert.equal(planRenumber(["A.md", "B.md"], siblings, "file").collision, "01 A.md");
+		assert.equal(planRenumber(["B.md", "A.md"], siblings, "file").collision, undefined);
 	});
 
 	test("treats names that differ only in case as a collision", () => {
-		const result = planRenumber(["Intro.md"], ["Intro.md", "01 intro.md"], "file");
-		assert.equal(result.status, "collision");
+		const plan = planRenumber(["Intro.md"], ["Intro.md", "01 intro.md"], "file");
+		assert.equal(plan.collision, "01 Intro.md");
 	});
 
 	test("accepts exactly 99 items", () => {
 		const names = Array.from({ length: 99 }, (_, i) => `Note ${i + 1}.md`);
-		const changes = okChanges(planRenumber(names, names, "file"));
+		const changes = renumberChanges(names);
 
 		assert.equal(changes.length, 99);
 		assert.equal(changes[98].newName, "99 Note 99.md");
@@ -170,18 +205,17 @@ describe("planRenumber", () => {
 
 	test("refuses more than 99 items", () => {
 		const names = Array.from({ length: 100 }, (_, i) => `Note ${i + 1}.md`);
-		assert.deepEqual(planRenumber(names, names, "file"), { status: "too-many", count: 100 });
+		assert.throws(() => planRenumber(names, names, "file"), RangeError);
 	});
 
 	test("renumbers folders without treating dots as extensions", () => {
-		const names = ["v1.2 Drafts", "Archive"];
-		const changes = okChanges(planRenumber(names, names, "folder"));
+		const changes = renumberChanges(["v1.2 Drafts", "Archive"], undefined, "folder");
 
 		assert.deepEqual(renames(changes), ["Archive -> 01 Archive", "v1.2 Drafts -> 02 v1.2 Drafts"]);
 	});
 
 	test("ignores siblings of the other kind unless their names clash", () => {
-		const changes = okChanges(planRenumber(["Notes.md"], ["Notes.md", "Notes", "image.png"], "file"));
+		const changes = renumberChanges(["Notes.md"], ["Notes.md", "Notes", "image.png"]);
 		assert.deepEqual(renames(changes), ["Notes.md -> 01 Notes.md"]);
 	});
 });

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.1
+
+### New
+
+- **Reorder by drag and drop.** The renumber preview shows every item next to a fixed number column. Drag an item to a new position and it takes that number; names update as you drag. Works for both files and subfolders.
+- **Keyboard reordering** with Alt+↑ and Alt+↓ on the focused item.
+- **Reset order** button to return to the suggested order.
+- The renumber preview now also opens for folders that are already numbered, so they can be reordered.
+
+### Changed
+
+- **No more checkboxes.** Renumbering numbers every Markdown file (or every subfolder) in the folder, and removing numbering applies to every numbered item. To keep everything as it is, select **Cancel**.
+- Unchanged items are shown dimmed in the renumber preview.
+- A name collision with an item outside the batch is shown inside the preview; changing the order can resolve it.
+- Release titles use the short version, such as **Index Flow 3.1**.
+
 ## 3.0.0
 
 ### Breaking changes

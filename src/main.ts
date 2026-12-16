@@ -8,8 +8,8 @@ import {
 	normalizePath
 } from "obsidian";
 import { errorMessage } from "./errors";
-import { PlanItem, RenameModal } from "./modal";
-import { ItemKind, MAX_INDEX, NameChange, planRemove, planRenumber } from "./naming";
+import { PlanItem, RemoveModal, RenumberModal, RenumberPreview } from "./modal";
+import { ItemKind, MAX_INDEX, NameChange, planRemove, planRenumber, suggestOrder } from "./naming";
 
 type RenameOperation = {
 	oldPath: string;
@@ -154,71 +154,63 @@ export default class IndexFlow extends Plugin {
 
 	private preview(folder: TFolder, kind: ItemKind, action: Action) {
 		try {
-			const plan = action === "renumber"
-				? this.planRenumber(folder, kind)
-				: this.planRemove(folder, kind);
-			if (!plan) return;
-
-			const label = kind === "file" ? "file" : "folder";
-			const heading = action === "renumber"
-				? `Renumber ${label}s in “${this.folderLabel(folder)}”`
-				: `Remove ${label} numbering in “${this.folderLabel(folder)}”`;
-
-			new RenameModal(this.app, plan, heading, selected => this.applyRename(selected)).open();
+			if (action === "renumber") {
+				this.openRenumber(folder, kind);
+			} else {
+				this.openRemove(folder, kind);
+			}
 		} catch (error) {
 			new Notice(`Index Flow: ${errorMessage(error)}`, NOTICE_ERROR_MS);
 		}
 	}
 
-	private planRenumber(folder: TFolder, kind: ItemKind): PlanItem[] | null {
+	/**
+	 * Opens the sortable renumber preview. It opens even when everything is
+	 * already numbered, so the order can still be changed.
+	 */
+	private openRenumber(folder: TFolder, kind: ItemKind) {
 		const items = this.itemsOf(folder, kind);
 		const { one, many } = describeKind(kind);
 
 		if (items.length === 0) {
 			new Notice(`No ${many} in this folder.`);
-			return null;
+			return;
 		}
 
-		const result = planRenumber(
-			items.map(item => item.name),
-			folder.children.map(child => child.name),
-			kind
-		);
-
-		if (result.status === "too-many") {
+		if (items.length > MAX_INDEX) {
 			new Notice(
-				`Cannot renumber: this folder has ${plural(result.count, one, many)}. ` +
+				`Cannot renumber: this folder has ${plural(items.length, one, many)}. ` +
 				`Index Flow numbers at most ${MAX_INDEX} (01–${MAX_INDEX}). ` +
 				`Move some ${many} into subfolders and try again.`,
 				NOTICE_ERROR_MS
 			);
-			return null;
+			return;
 		}
 
-		if (result.status === "collision") {
-			new Notice(
-				`Cannot renumber: “${result.name}” already exists in this folder. ` +
-				`Rename or move that item and try again.`,
-				NOTICE_ERROR_MS
-			);
-			return null;
-		}
+		const siblingNames = folder.children.map(child => child.name);
+		const initialOrder = suggestOrder(items.map(item => item.name), kind);
 
-		if (result.changes.length === 0) {
-			new Notice(`All ${many} are already numbered correctly.`);
-			return null;
-		}
+		const buildPreview = (order: string[]): RenumberPreview => {
+			const plan = planRenumber(order, siblingNames, kind);
+			return {
+				rows: this.toPlan(folder, kind, plan.entries),
+				error: plan.collision
+					? `“${plan.collision}” already exists in this folder. Rename or move that item, or change the order.`
+					: undefined
+			};
+		};
 
-		return this.toPlan(folder, kind, result.changes);
+		const heading = `Renumber ${kind === "file" ? "files" : "folders"} in “${this.folderLabel(folder)}”`;
+		new RenumberModal(this.app, heading, initialOrder, buildPreview, plan => this.applyRename(plan)).open();
 	}
 
-	private planRemove(folder: TFolder, kind: ItemKind): PlanItem[] | null {
+	private openRemove(folder: TFolder, kind: ItemKind) {
 		const items = this.itemsOf(folder, kind);
 		const { many } = describeKind(kind);
 
 		if (items.length === 0) {
 			new Notice(`No ${many} in this folder.`);
-			return null;
+			return;
 		}
 
 		const changes = planRemove(
@@ -229,10 +221,11 @@ export default class IndexFlow extends Plugin {
 
 		if (changes.length === 0) {
 			new Notice(`No numbered ${many} in this folder.`);
-			return null;
+			return;
 		}
 
-		return this.toPlan(folder, kind, changes);
+		const heading = `Remove ${kind === "file" ? "file" : "folder"} numbering in “${this.folderLabel(folder)}”`;
+		new RemoveModal(this.app, heading, this.toPlan(folder, kind, changes), plan => this.applyRename(plan)).open();
 	}
 
 	private itemsOf(folder: TFolder, kind: ItemKind): TAbstractFile[] {
@@ -260,7 +253,7 @@ export default class IndexFlow extends Plugin {
 
 	async applyRename(plan: PlanItem[]): Promise<boolean> {
 		if (plan.length === 0) {
-			new Notice("No items selected.");
+			new Notice("Nothing to rename.");
 			return false;
 		}
 
@@ -346,7 +339,7 @@ export default class IndexFlow extends Plugin {
 			const target = this.app.vault.getAbstractFileByPath(operation.newPath);
 			if (target && !sourcePaths.has(operation.newPath)) {
 				throw new Error(
-					`“${operation.newPath}” is already taken (it may belong to an item you unchecked). Nothing was renamed.`
+					`“${operation.newPath}” is already taken. The folder may have changed since the preview opened. Nothing was renamed.`
 				);
 			}
 

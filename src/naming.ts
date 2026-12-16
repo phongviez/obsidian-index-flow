@@ -32,10 +32,15 @@ export type NameChange = {
 	addedSuffix?: string;
 };
 
-export type RenumberResult =
-	| { status: "ok"; changes: NameChange[] }
-	| { status: "too-many"; count: number }
-	| { status: "collision"; name: string };
+export type RenumberPlan = {
+	/**
+	 * One entry per item, in the order given. Items that keep their name have
+	 * `newName === oldName`.
+	 */
+	entries: NameChange[];
+	/** First new name already taken by an item outside the batch, if any. */
+	collision?: string;
+};
 
 /* =========================
    Basic helpers
@@ -112,51 +117,63 @@ export function compareForRenumber(a: string, b: string, kind: ItemKind): number
    Planning
 ========================= */
 
+/** Initial order offered in the renumber preview, before the user reorders it. */
+export function suggestOrder(names: string[], kind: ItemKind): string[] {
+	return [...names].sort((a, b) => compareForRenumber(a, b, kind));
+}
+
 /**
- * Plans renumbering of `names` (the items to number) inside a folder whose
- * children are `siblingNames` (all children, including `names`).
+ * Plans renumbering of `orderedNames` exactly in the order given: the first
+ * item becomes 01, the second 02, and so on. `siblingNames` are all children
+ * of the folder, including `orderedNames`.
  *
  * Only names of items that are NOT being renumbered count as occupied: items
  * inside the batch free their names during the two-phase rename.
+ *
+ * @throws RangeError when there are more than {@link MAX_INDEX} items.
  */
 export function planRenumber(
-	names: string[],
+	orderedNames: string[],
 	siblingNames: string[],
 	kind: ItemKind
-): RenumberResult {
-	if (names.length > MAX_INDEX) {
-		return { status: "too-many", count: names.length };
+): RenumberPlan {
+	if (orderedNames.length > MAX_INDEX) {
+		throw new RangeError(
+			`Cannot number ${orderedNames.length} items: the maximum is ${MAX_INDEX}.`
+		);
 	}
 
-	const ordered = [...names].sort((a, b) => compareForRenumber(a, b, kind));
-	const batch = new Set(names.map(nameKey));
+	const batch = new Set(orderedNames.map(nameKey));
 	const occupied = new Set(siblingNames.map(nameKey).filter(key => !batch.has(key)));
 	const planned = new Set<string>();
-	const changes: NameChange[] = [];
+	const entries: NameChange[] = [];
+	let collision: string | undefined;
 
-	for (let i = 0; i < ordered.length; i++) {
-		const oldName = ordered[i];
+	orderedNames.forEach((oldName, i) => {
 		const { stem, ext } = splitName(oldName, kind);
-		const prefix = formatIndex(i + 1);
-		const newName = `${prefix}${stripIndexPrefix(stem)}${ext}`;
+		const addedPrefix = formatIndex(i + 1);
+		const newName = `${addedPrefix}${stripIndexPrefix(stem)}${ext}`;
 		const key = nameKey(newName);
 
-		if (occupied.has(key) || planned.has(key)) {
-			return { status: "collision", name: newName };
+		if (collision === undefined && (occupied.has(key) || planned.has(key))) {
+			collision = newName;
 		}
 		planned.add(key);
 
-		if (newName !== oldName) {
-			changes.push({
-				oldName,
-				newName,
-				removedPrefix: extractIndexPrefix(stem) || undefined,
-				addedPrefix: prefix
-			});
-		}
-	}
+		entries.push({
+			oldName,
+			newName,
+			removedPrefix: extractIndexPrefix(stem) || undefined,
+			addedPrefix
+		});
+	});
 
-	return { status: "ok", changes };
+	return { entries, collision };
+}
+
+/** Entries of a renumber plan that actually rename something. */
+export function changedEntries<T extends NameChange>(entries: T[]): T[] {
+	return entries.filter(entry => entry.newName !== entry.oldName);
 }
 
 /**

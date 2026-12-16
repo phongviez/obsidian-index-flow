@@ -1,9 +1,9 @@
 {
 	"id": "index-flow",
 	"name": "Index Flow",
-	"version": "3.0.0",
+	"version": "3.1.0",
 	"minAppVersion": "1.0.0",
-	"description": "Renumber Markdown files and subfolders as 01–99, or remove their numbering, with a preview and undo.",
+	"description": "Renumber Markdown files and subfolders as 01–99, reorder them by drag and drop, or remove their numbering. With preview and undo.",
 	"author": "Peak Nguyen",
 	"authorUrl": "https://github.com/phongviez",
 	"isDesktopOnly": false
