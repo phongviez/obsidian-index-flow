@@ -1,122 +1,149 @@
 # Index Flow
 
-Smart renumber and remove numbering for Markdown files and folders in Obsidian.
+Renumber Markdown files and subfolders in Obsidian as `01`–`99`, or remove their numbering. You see every change before it happens, and you can undo it.
+
+```
+Intro.md          →  01 Intro.md
+Setup.md          →  02 Setup.md
+Troubleshoot.md   →  03 Troubleshoot.md
+```
 
 ---
 
-## ✨ Why Index Flow?
+## Features
 
-Managing files and folders with numeric prefixes (e.g. `01.`, `02.`, `03.`) can quickly become messy when inserting, reordering, or cleaning items.
+### Renumber Markdown files
 
-Index Flow provides:
+- Numbers the `.md` files directly inside a folder: `01 `, `02 `, `03 ` …
+- Keeps existing order: numbered files stay in index order, unnumbered files are added at the end in natural order.
+- Closes gaps: `01, 03, 07` becomes `01, 02, 03`.
+- Converts the dotted format from Index Flow 2.x: `01. Intro.md` → `01 Intro.md`.
+- Other files (images, PDFs, …) and subfolders are never touched.
 
-- Clean renumbering
-- Safe numbering removal
-- Independent numbering for files and folders
-- Collision protection
-- Undo support
-- Visual preview before applying changes
+### Renumber subfolders
 
----
+- Numbers the folders directly inside a folder. Nested folders are left alone.
+- Folder numbering is independent from file numbering.
 
-## 🚀 Features
+### Remove numbering
 
-### 🧮 Renumber Markdown Files
+- Removes the leading index from files or subfolders: `01 Intro.md` → `Intro.md`.
+- Recognises both `01 ` and the older `01. ` format.
+- If the bare name is already taken, a suffix is added: `Note.md`, `Note 1.md`, `Note 2.md`.
 
-- Automatically renumbers `.md` files inside a folder
-- Zero-padded format (`01.`, `02.`, `03.`)
-- Strict mode (no silent auto-fixes)
-- Safe two-phase renaming to prevent collisions
-- Visual diff preview with highlighted changes
+### Undo last operation
 
-Example:
-
-Untitled 1.md → 01. Untitled 1.md
+- Reverts the last batch in one step (until Obsidian is restarted).
 
 ---
 
-### ❌ Remove File or Folder Numbering
+## Numbering rules
 
-- Removes leading numeric prefixes (e.g. `01. `)
-- Smart collision handling  
-  Automatically appends ` 1`, ` 2`, ` 3` if needed
-- Visual preview with highlighted removals and additions
+| Rule | Detail |
+|---|---|
+| Format | Two digits and a space: `01 Name` |
+| Range | `01` to `99`. A folder with more than 99 Markdown files (or more than 99 subfolders) cannot be renumbered: Index Flow shows an error and changes nothing. Move some items into subfolders first. |
+| Recognised as an index | `01 `–`99 ` (two digits and a space) and the legacy `1. `–`999. ` (digits, a dot and a space) |
+| Not an index | Dates and other leading numbers, such as `2024-01-15 Daily`, `1984 - Orwell`, `7 Habits`, `100 Days`, `3D Printing` |
 
-Example:
-
-01. Untitled 1.md → Untitled 1.md
-
----
-
-### 📁 Renumber Folders
-
-- Renumbers immediate subfolders without touching nested levels
-- Keeps folder numbering independent from file numbering
-- Supports safe numbering removal and collision handling
-- Uses the same preview, selection, rollback, and undo workflow
+> **Titles that start with two digits and a space** — for example `10 Tips for Writing.md` — look exactly like an Index Flow number, so Index Flow treats `10 ` as an index. The preview shows this before anything happens: uncheck the item if you want to keep its name.
 
 ---
 
-### ↩ Undo Last Operation
+## Safety
 
-- Fully revert the last batch operation
-- Safe and predictable
-
----
-
-## 🛡 Safety
-
-- No external network requests
-- No analytics
-- No access outside your vault
-- No modification of note content
-- All file operations use Obsidian's official API
+- **Preview first.** Every operation opens a list of the planned renames. Uncheck any item to keep it as it is.
+- **All or nothing.** Names are checked before the first rename. Items are renamed in two phases (to a temporary name, then to the final name), so items can swap numbers safely. If anything fails, every item is moved back.
+- **Collision checks ignore case**, matching how Windows and macOS treat file names.
+- **Links stay intact.** Renames use Obsidian's file manager, which updates links to the renamed notes.
+- **Private.** No network requests, no analytics, no access outside your vault, and note contents are never modified.
 
 ---
 
-## 📦 Installation
+## Usage
 
-### Community Plugin (if approved)
+Right-click a folder in the file explorer and choose:
 
-1. Open **Settings → Community Plugins**
-2. Search for **Index Flow**
-3. Install and enable
+- **Renumber Markdown files**
+- **Remove file numbering**
+- **Renumber subfolders**
+- **Remove folder numbering**
+- **Undo last operation** (shown after a rename)
 
----
-
-## ⚙ Usage
-
-Right-click a folder and choose:
-
-- Renumber Markdown Files
-- Remove File Numbering
-- Renumber Subfolders
-- Remove Folder Numbering
-- Undo Last Operation
+The same actions are available in the command palette. There they apply to the folder that contains the active note.
 
 ---
 
-## 🎯 Design Philosophy
+## Installation
 
-Index Flow is built around three principles:
+### Community plugins
 
-- Clarity  
-- Safety  
-- Predictability  
+1. Open **Settings → Community plugins** and turn off restricted mode.
+2. Select **Browse**, search for **Index Flow**, then install and enable it.
 
-No silent changes.  
-No hidden behavior.  
-You always see what will happen before it happens.
+### Manual
 
----
-
-## 📌 Version
-
-Current version: 2.2.2
+1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/phongviez/obsidian-index-flow/releases/latest).
+2. Copy them into `<your vault>/.obsidian/plugins/index-flow/`.
+3. Reload Obsidian and enable **Index Flow** under **Settings → Community plugins**.
 
 ---
 
-## 📄 License
+## Upgrading from 2.x
 
-MIT
+Index Flow 3.0 numbers items as `01 Name` instead of `01. Name` and no longer goes beyond `99`.
 
+- Your existing files keep their names until you run an action.
+- **Renumber** converts `01. Name` to `01 Name`.
+- **Remove numbering** removes both formats.
+- Leading numbers that are not followed by a dot or a space (for example `02 - Name` or `02) Name`) are no longer treated as an index.
+
+---
+
+## Development
+
+Requires Node.js 22.18 or later.
+
+```bash
+npm ci            # install dependencies
+npm run dev       # rebuild main.js on every change
+npm run build     # type-check and build for release
+npm test          # run unit tests
+npm run check     # type-check and run unit tests
+```
+
+To try the plugin, link the repository into a test vault so that Obsidian loads the freshly built `main.js`:
+
+```powershell
+# Windows (PowerShell)
+New-Item -ItemType Junction -Path "<vault>\.obsidian\plugins\index-flow" -Target "<path to this repository>"
+```
+
+```bash
+# macOS / Linux
+ln -s "<path to this repository>" "<vault>/.obsidian/plugins/index-flow"
+```
+
+After each build, disable and re-enable the plugin, or run **Reload app without saving** from the command palette.
+
+### Project layout
+
+| Path | Purpose |
+|---|---|
+| `src/main.ts` | Plugin entry: menus, commands, rename transaction, undo |
+| `src/modal.ts` | Rename preview dialog |
+| `src/errors.ts` | Error message helper |
+| `src/naming.ts` | Pure naming rules (no Obsidian API), covered by unit tests |
+| `tests/` | Unit tests for `src/naming.ts` |
+
+### Releasing
+
+1. `npm version 3.0.1` (or `patch` / `minor` / `major`) updates `package.json`, `manifest.json` and `versions.json`, commits, and creates the tag.
+2. `git push --follow-tags`
+3. GitHub Actions builds the plugin and creates a draft release with `main.js`, `manifest.json` and `styles.css`. Add notes from `CHANGELOG.md` and publish it.
+
+---
+
+## License
+
+[MIT](LICENSE)
